@@ -20,9 +20,13 @@ module Specbandit
     # With `reset: true` the key is emptied first, so the queue ends up holding
     # exactly this work list even if an earlier attempt already pushed one.
     #
-    # Returns the number of files enqueued.
-    def publish(files: [], pattern: nil, reset: false)
+    # With `examples: true` the files are replaced by the ids of their RSpec
+    # examples, so that workers steal single examples rather than whole files.
+    #
+    # Returns the number of files, or examples, enqueued.
+    def publish(files: [], pattern: nil, reset: false, examples: false)
       resolved = resolve_files(files: files, pattern: pattern)
+      resolved = Examples.list(resolved) if examples && resolved.any?
 
       if resolved.empty?
         output.puts '[specbandit] No files to enqueue.'
@@ -41,7 +45,8 @@ module Specbandit
       # lists, so the list itself cannot carry this signal.
       mark_ms = measure { queue.mark_published(key, ttl: key_ttl) }
 
-      output.puts "[specbandit] Enqueued #{resolved.size} files onto key '#{key}' (TTL: #{key_ttl}s)."
+      output.puts "[specbandit] Enqueued #{resolved.size} #{examples ? 'examples' : 'files'} onto key '#{key}' " \
+                  "(TTL: #{key_ttl}s)."
       output.puts format('[specbandit] Redis latency: push %.1fms, mark published %.1fms.', push_ms, mark_ms)
       resolved.size
     end

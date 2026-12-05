@@ -48,7 +48,7 @@ module Specbandit
     private
 
     def run_push
-      options = { pattern: nil, reset: false }
+      options = { pattern: nil, reset: false, examples: false }
 
       parser = OptionParser.new do |opts|
         opts.banner = 'Usage: specbandit push [options] [files...]'
@@ -73,6 +73,10 @@ module Specbandit
           options[:reset] = true
         end
 
+        opts.on('--examples', 'Enqueue the RSpec examples of the files one by one, rather than the files') do
+          options[:examples] = true
+        end
+
         opts.on('-h', '--help', 'Show this help') do
           puts opts
           return 0
@@ -84,7 +88,9 @@ module Specbandit
 
       publisher = Publisher.new
       files_arg = argv.empty? ? [] : argv
-      count = publisher.publish(files: files_arg, pattern: options[:pattern], reset: options[:reset])
+      count = publisher.publish(
+        files: files_arg, pattern: options[:pattern], reset: options[:reset], examples: options[:examples]
+      )
 
       count.positive? ? 0 : 1
     end
@@ -258,6 +264,7 @@ module Specbandit
           --redis-url URL        Redis URL (default: redis://localhost:6379)
           --key-ttl SECONDS      TTL for all Redis keys (default: 604800 / 1 week)
           --reset                Empty the key before pushing (see Reset options)
+          --examples             Enqueue single RSpec examples rather than files
 
         Reset options:
           --key KEY              Redis queue key (required, or set SPECBANDIT_KEY)

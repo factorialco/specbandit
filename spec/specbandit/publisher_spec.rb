@@ -130,4 +130,40 @@ RSpec.describe Specbandit::Publisher do
       expect(publisher.publish(files: [], reset: true)).to eq(0)
     end
   end
+
+  describe '#publish with examples' do
+    let(:files) { ['spec/a_spec.rb', 'spec/b_spec.rb'] }
+    let(:ids) { ['./spec/a_spec.rb[1:1]', './spec/a_spec.rb[1:2]', './spec/b_spec.rb[1:1]'] }
+
+    it 'pushes the examples of the files in place of the files' do
+      allow(Specbandit::Examples).to receive(:list).with(files).and_return(ids)
+      expect(queue).to receive(:push).with(key, ids, ttl: 21_600).and_return(3)
+      expect(queue).to receive(:mark_published).with(key, ttl: 21_600)
+
+      expect(publisher.publish(files: files, examples: true)).to eq(3)
+      expect(output.string).to include('Enqueued 3 examples')
+    end
+
+    it 'pushes nothing when the examples cannot be listed' do
+      allow(Specbandit::Examples).to receive(:list).and_raise(Specbandit::Error, 'Could not list the examples.')
+      expect(queue).not_to receive(:push)
+      expect(queue).not_to receive(:clear)
+
+      expect { publisher.publish(files: files, examples: true, reset: true) }.to raise_error(Specbandit::Error)
+    end
+
+    it 'does not list examples when there are no files' do
+      expect(Specbandit::Examples).not_to receive(:list)
+
+      expect(publisher.publish(files: [], examples: true)).to eq(0)
+    end
+
+    it 'pushes the files as they are without examples' do
+      expect(Specbandit::Examples).not_to receive(:list)
+      allow(queue).to receive(:push).with(key, files, ttl: 21_600).and_return(2)
+      allow(queue).to receive(:mark_published)
+
+      publisher.publish(files: files)
+    end
+  end
 end

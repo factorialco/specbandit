@@ -117,6 +117,14 @@ specbandit push --key pr-123-run-456 --reset --pattern 'spec/**/*_spec.rb'
 
 See [Repeated pushes: `--reset`](#repeated-pushes---reset).
 
+Add `--examples` to enqueue single RSpec examples rather than files:
+
+```bash
+specbandit push --key pr-123-run-456 --examples --pattern 'spec/**/*_spec.rb'
+```
+
+See [Stealing single examples: `--examples`](#stealing-single-examples---examples).
+
 ### 2. Steal and run from multiple workers
 
 Each CI runner steals batches and runs them. Start as many runners as you want -- they'll divide the work automatically.
@@ -146,6 +154,7 @@ specbandit push [options] [files...]
   --redis-url URL        Redis URL (default: redis://localhost:6379)
   --key-ttl SECONDS      TTL for all Redis keys (default: 604800 / 1 week)
   --reset                Empty the key before pushing (see below)
+  --examples             Enqueue single RSpec examples rather than files (see below)
 
 specbandit reset [options]
   --key KEY              Redis queue key (required)
@@ -206,6 +215,7 @@ end
 # Push
 publisher = Specbandit::Publisher.new
 publisher.publish(pattern: "spec/**/*_spec.rb")
+publisher.publish(pattern: "spec/**/*_spec.rb", examples: true) # single RSpec examples rather than files
 
 # Work with CLI adapter (default)
 adapter = Specbandit::CliAdapter.new(
@@ -466,6 +476,25 @@ Both leave the per-runner rerun keys and the failed keys alone, so a single-runn
 
 A reset with nothing to reset is not an error. Neither command clears the key when there is nothing to push in its place: dropping the marker on its own would make every worker on that key crash as "never published".
 
+## Stealing single examples: `--examples`
+
+A queue of files cannot split a slow file. The worker that steals it runs all of it, and once the queue is empty the other workers go idle while that one finishes. A run can then never be faster than its slowest file.
+
+`push --examples` enqueues the id of every RSpec example of the files, such as `spec/models/user_spec.rb[1:2]`, in place of the files. Workers need no change: RSpec takes an id wherever it takes a file, so both the `rspec` adapter and a `cli` adapter that runs `rspec` work as before, and `--batch-size` counts examples.
+
+```bash
+specbandit push --key pr-123-run-456 --examples --pattern 'spec/**/*_spec.rb'
+specbandit work --key pr-123-run-456 --adapter rspec --batch-size 10
+```
+
+To list the examples, the push loads the spec files once with `rspec --dry-run`, which runs no example and no `before(:suite)` hook but does load the project's spec helpers. The push fails, and enqueues nothing, when a file does not load.
+
+Prefer the `rspec` adapter with `--examples`. The `cli` adapter starts a process for every batch, which costs more the smaller the batches are.
+
+The trade-off is that a `before(:context)` hook runs once in every batch that holds an example of its group, rather than once per file.
+
+On [a demo suite](https://github.com/dblock/ci-queue-actions-demo#results) whose slowest file holds half of the run time, three workers finished in about a minute and a half with `--examples`, against 2m21s with files. The same idea is what [bored-ci](https://github.com/dblock/bored-ci) calls `list: tests`; [Work Stealing on GitHub Actions Without a Database](https://code.dblock.org/2026/12/04/work-stealing-on-github-actions-without-a-database.html) explains why the granularity of the queue matters more than its implementation.
+
 ## Fail-fast: `--fail-fast`
 
 Use `--fail-fast` when a single failure makes the rest of the run useless, and you want CI to report it as soon as possible.
@@ -491,6 +520,7 @@ In replay mode, the worker stops after the first failed batch and skips the rema
 ## How it works
 
 - **Push** uses `RPUSH` to append all file paths to a Redis list in a single command, sets `EXPIRE` on the key, and writes a durable `<key>:published` marker (with the same TTL). Empty Redis lists are auto-deleted, so this marker is what lets `work` tell "never pushed" (crash) apart from "drained, arriving late" (exit 0).
+- **Examples** (`push --examples`): the files are loaded once with `rspec --dry-run`, and the ids of their examples are pushed in place of the file paths.
 - **Steal** uses `LPOP key count` (Redis 6.2+), which atomically pops up to N elements. No Lua scripts, no locks, no race conditions.
 - **Record** (when `--key-rerun` is set): after each steal, the batch is also `RPUSH`ed to the per-runner rerun key.
 - **Replay** (when the rerun key has data and the shared queue is drained): reads all files from the rerun key via `LRANGE` (non-destructive), splits into batches, and runs them locally. The shared queue is never touched.
