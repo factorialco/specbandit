@@ -5,6 +5,7 @@ require 'rspec/core'
 require 'securerandom'
 require 'tmpdir'
 require 'fileutils'
+require 'open3'
 
 # Integration test that exercises the full push -> steal -> run cycle
 # using a real Redis connection. Skip if Redis is not available.
@@ -149,6 +150,43 @@ RSpec.describe 'Full cycle integration', :integration do
     expect(output.string).to include('Batches:  2')
     expect(output.string).to include('Examples: 3')
     expect(output.string).to include('Failures: 0')
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it 'pushes single examples and runs each of them once' do
+    dir = Dir.mktmpdir('specbandit-test')
+    File.write(File.join(dir, 'slow_spec.rb'), <<~RUBY)
+      RSpec.describe 'slow' do
+        3.times { |i| it("passes \#{i}") { expect(true).to eq(true) } }
+      end
+    RUBY
+    File.write(File.join(dir, 'fast_spec.rb'), "RSpec.describe('fast') { it('passes') { expect(1).to eq(1) } }\n")
+
+    # Listing loads the spec files with RSpec, so the push runs as a command,
+    # in a process of its own, as it does in CI.
+    root = File.expand_path('../..', __dir__)
+    specbandit = [RbConfig.ruby, '-I', File.join(root, 'lib'), File.join(root, 'bin/specbandit')]
+    pushed, status = Open3.capture2e(
+      *specbandit, 'push', '--key', key, '--redis-url', redis_url, '--examples', '--pattern', '*_spec.rb',
+      chdir: dir, stdin_data: ''
+    )
+
+    expect(pushed).to include('Enqueued 4 examples')
+    expect(status.exitstatus).to eq(0)
+    expect(@redis.lrange(key, 0, -1)).to contain_exactly(
+      './fast_spec.rb[1:1]', './slow_spec.rb[1:1]', './slow_spec.rb[1:2]', './slow_spec.rb[1:3]'
+    )
+
+    worked, status = Open3.capture2e(
+      *specbandit, 'work', '--key', key, '--redis-url', redis_url, '--adapter', 'rspec', '--batch-size', '1',
+      chdir: dir
+    )
+
+    expect(worked).to include('Batches:  4')
+    expect(worked).to include('Examples: 4')
+    expect(worked).to include('Failures: 0')
+    expect(status.exitstatus).to eq(0)
   ensure
     FileUtils.rm_rf(dir) if dir
   end
