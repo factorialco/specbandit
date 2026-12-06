@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'spec_helper'
+require 'timeout'
 
 RSpec.describe Specbandit::Publisher do
   let(:queue) { instance_double(Specbandit::RedisQueue) }
@@ -12,7 +13,6 @@ RSpec.describe Specbandit::Publisher do
   before do
     # Ensure stdin appears as a TTY so we test the other paths
     allow($stdin).to receive(:tty?).and_return(true)
-    allow($stdin).to receive(:ready?).and_return(false)
   end
 
   describe '#publish with direct file arguments' do
@@ -54,19 +54,52 @@ RSpec.describe Specbandit::Publisher do
   end
 
   describe '#publish with stdin' do
+    # A real pipe stands in for stdin, so that these tests ask the Ruby they run
+    # on whether there is anything to read, rather than a stubbed answer.
+    let(:pipe) { IO.pipe }
+    let(:reader) { pipe.first }
+    let(:writer) { pipe.last }
+
+    around do |example|
+      original = $stdin
+      $stdin = reader
+      example.run
+    ensure
+      $stdin = original
+      pipe.each { |io| io.close unless io.closed? }
+    end
+
+    # The pipe is stdin by the time the outer hook runs, and it is not a TTY.
+    before { allow($stdin).to receive(:tty?).and_call_original }
+
     it 'reads file paths from stdin' do
-      stdin_content = StringIO.new("spec/x_spec.rb\nspec/y_spec.rb\n\n")
-      allow($stdin).to receive(:tty?).and_return(false)
-      allow($stdin).to receive(:ready?).and_return(true)
-      allow($stdin).to receive(:each_line).and_return(stdin_content.each_line)
+      writer.write("spec/x_spec.rb\nspec/y_spec.rb\n\n")
+      writer.close
 
       expect(queue).to receive(:push)
         .with(key, ['spec/x_spec.rb', 'spec/y_spec.rb'], ttl: 21_600)
         .and_return(2)
       expect(queue).to receive(:mark_published).with(key, ttl: 21_600)
 
-      count = publisher.publish
+      count = publisher.publish(files: ['spec/a_spec.rb'])
       expect(count).to eq(2)
+    end
+
+    it 'falls back to file arguments when stdin is closed without data' do
+      writer.close
+
+      expect(queue).to receive(:push).with(key, ['spec/a_spec.rb'], ttl: 21_600).and_return(1)
+      expect(queue).to receive(:mark_published).with(key, ttl: 21_600)
+
+      expect(publisher.publish(files: ['spec/a_spec.rb'])).to eq(1)
+    end
+
+    it 'falls back to file arguments without blocking when stdin is open with no data' do
+      expect(queue).to receive(:push).with(key, ['spec/a_spec.rb'], ttl: 21_600).and_return(1)
+      expect(queue).to receive(:mark_published).with(key, ttl: 21_600)
+
+      count = Timeout.timeout(5) { publisher.publish(files: ['spec/a_spec.rb']) }
+      expect(count).to eq(1)
     end
   end
 
