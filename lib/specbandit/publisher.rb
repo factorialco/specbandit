@@ -71,8 +71,10 @@ module Specbandit
     end
 
     def resolve_files(files:, pattern:)
-      # Priority 1: stdin (only when data is actually piped in)
-      if !$stdin.tty? && $stdin.ready?
+      # Priority 1: stdin (only when data is actually piped in). A zero timeout
+      # asks whether stdin can be read without blocking. `IO#ready?` asked the
+      # same, but io/wait no longer defines it on Ruby 4.0.
+      if !$stdin.tty? && $stdin.wait_readable(0)
         stdin_files = $stdin.each_line.map(&:strip).reject(&:empty?)
         return stdin_files if stdin_files.any?
       end

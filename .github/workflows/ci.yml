@@ -7,22 +7,34 @@ on:
 
 jobs:
   unit-tests:
-    name: "Unit tests"
+    name: "Unit tests (Ruby ${{ matrix.entry.ruby }})"
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { ruby: '3.3' }
+          - { ruby: '4.0' }
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.3"
+          ruby-version: ${{ matrix.entry.ruby }}
           bundler-cache: true
 
       - name: Run unit tests
         run: bundle exec rspec --exclude-pattern 'spec/integration/**'
 
   e2e:
-    name: "E2E"
+    name: "E2E (Ruby ${{ matrix.entry.ruby }})"
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { ruby: '3.3' }
+          - { ruby: '4.0' }
     services:
       redis:
         image: redis:7
@@ -38,7 +50,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.3"
+          ruby-version: ${{ matrix.entry.ruby }}
           bundler-cache: true
 
       # ── Scenario 1: all specs pass ──
@@ -305,8 +317,14 @@ jobs:
           fi
 
   integration-tests:
-    name: "Integration tests"
+    name: "Integration tests (Ruby ${{ matrix.entry.ruby }})"
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { ruby: '3.3' }
+          - { ruby: '4.0' }
     services:
       redis:
         image: redis:7
@@ -322,7 +340,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.3"
+          ruby-version: ${{ matrix.entry.ruby }}
           bundler-cache: true
 
       - name: Run integration tests
